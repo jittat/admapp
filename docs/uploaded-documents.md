@@ -457,6 +457,19 @@ python fetch_mytcasfolio_pdf.py --refresh [--report FILE] <base_path> <base_url>
   at `<base_url>`, not through `download_uploaded_document_response`, so the
   app's staff permission check does not apply; unless that server adds its own
   access control, the random filename prefix is the only guard.
+- **Not backed up (known gap, deferred):**
+  `backup_uploaded_documents_to_s3.py` only backs up `uploaded_file` under
+  `MEDIA_ROOT`. The mirrored PDFs in `<base_path>` (and the `--refresh`
+  `.bak` copies) are not sent to the S3 backup bucket, and the
+  S3 fallback in `download_uploaded_document_response` does not cover them.
+  The only copies are the local files, plus TCASFolio itself while it keeps
+  the folios (`--refresh` can restore missing local copies from there).
+  The backup script skips link-only rows (empty `uploaded_file`) and only
+  counts them ("N link-only skipped"); it ends with a backed up / skipped /
+  failed summary and the failed ids. Suggested fix: for rows with
+  `local_document_url`, find the local file (`<base_path>` + basename, as
+  `--refresh` does) and upload it encrypted under a separate key (e.g.
+  `<pud_id>/<nn>/folio-<id>.enc`).
 
 ### Replacing files with links (script)
 

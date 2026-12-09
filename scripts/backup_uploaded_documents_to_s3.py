@@ -83,15 +83,14 @@ def backup_uploaded_document(uploaded_document,
                              aws_access_key, 
                              aws_secret_key, 
                              endpoint_url):
+    """Back up one document's file. Returns True on success."""
 
     try:
         encrypted_document_filename = encrypt_document(uploaded_document)
-    except:
-        encrypted_document_filename = None
-
-    if not encrypted_document_filename:
-        print(f"Error encrypting document {uploaded_document.id}, skipping backup.")
-        return
+    except Exception as e:
+        print(f"Error encrypting document {uploaded_document.id} "
+              f"({type(e).__name__}: {e}), skipping backup.")
+        return False
 
     object_name = uploaded_document.encrypted_backup_filename()
     result = upload_to_s3(encrypted_document_filename, 
@@ -103,10 +102,12 @@ def backup_uploaded_document(uploaded_document,
     if result:
         print(f"Document {uploaded_document.id} backed up to {object_name}.")
     os.remove(encrypted_document_filename)
+    return result
 
 
 def main():
     import sys
+    from django.db.models import Q
 
     project_uploaded_document_id = int(sys.argv[1])
     project_uploaded_document = ProjectUploadedDocument.objects.get(pk=project_uploaded_document_id)
@@ -116,16 +117,33 @@ def main():
     aws_secret_key = settings.S3_MEDIA_BACKUP_SECRET_KEY
     endpoint_url = settings.S3_MEDIA_BACKUP_ENDPOINT
 
-    documents = UploadedDocument.objects.filter(project_uploaded_document=project_uploaded_document)
+    all_documents = UploadedDocument.objects.filter(project_uploaded_document=project_uploaded_document)
+    # Link-only submissions (e.g. TCASFolio links) have no uploaded file;
+    # their mirrored PDFs are not covered by this backup.
+    no_file = Q(uploaded_file='') | Q(uploaded_file__isnull=True)
+    documents = all_documents.exclude(no_file)
+    skipped_count = all_documents.filter(no_file).count()
 
-    print(f'{documents.count()} documents to backup.')
+    print(f'{documents.count()} documents to backup '
+          f'({skipped_count} link-only skipped).')
 
+    backed_up_count = 0
+    failed_ids = []
     for u in documents:
-        backup_uploaded_document(u, 
-                                 bucket_name, 
-                                 aws_access_key, 
-                                 aws_secret_key, 
-                                 endpoint_url)
-    
+        if backup_uploaded_document(u, 
+                                    bucket_name, 
+                                    aws_access_key, 
+                                    aws_secret_key, 
+                                    endpoint_url):
+            backed_up_count += 1
+        else:
+            failed_ids.append(u.id)
+
+    print(f'Done: {backed_up_count} backed up, '
+          f'{skipped_count} skipped (link-only), '
+          f'{len(failed_ids)} failed.')
+    if failed_ids:
+        print('Failed document ids: ' + ', '.join(str(i) for i in failed_ids))
+
 if __name__ == "__main__":
     main()
